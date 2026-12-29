@@ -1,0 +1,25 @@
+[package]
+name = "audit-log-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[profile.release]
+debug-assertions = true
+overflow-checks = true
+
+[dependencies]
+audit-log = { path = "..", features = ["decision", "ocsf", "ecs", "cef", "leef", "syslog"] }
+libfuzzer-sys = "0.4.13"
+
+[[bin]]
+name = "record"
+path = "fuzz_targets/record.rs"
+test = false
+doc = false
+bench = false
