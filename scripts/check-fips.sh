@@ -13,33 +13,26 @@ root=$(dirname "$(cargo locate-project --workspace --message-format plain)")
 
 # The features that can be combined with `fips`.
 with=cef,decision,ecs,forward,leef,ocsf,syslog
-# The features that can't be combined with `fips`.
+# The features that can't be combined with `fips`, except for `fips-aws-lc`, which
+# scripts/check-fips-aws-lc.sh tests.
 without='digests elasticsearch http otlp splunk syslog-tls'
-known=$(printf '%s\n' default fips $without $(echo $with | tr , ' ') | sort)
+known=$(printf '%s\n' default fips fips-aws-lc $without $(echo $with | tr , ' ') | sort)
 features=$(sed -n '/^\[features\]/,/^\[/s/^\([A-Za-z0-9_-][A-Za-z0-9_-]*\) *=.*/\1/p' Cargo.toml | sort)
 [ "$features" = "$known" ] ||
   { echo "a feature is in neither list of this script:" "$features" >&2; exit 1; }
-# The crates that a build with `fips` must not contain. Excludes matching crates by
-# exact name or by family prefix.
-others='aws-lc.*|bssl.*|boring.*|openssl-src|ring|rustls.*|native-tls|untrusted|webpki.*|graviola|libsodium.*|sodium.*|mbedtls.*|wolfssl.*|libcrux.*|orion|blake.*|sha[0-9-].*|sha1.*|sha2.*|keccak|tiny-keccak|md-?[0-9].*|md5|ripemd|digest|crypto.*|hmac.*|hkdf|pbkdf2|argon2|scrypt|bcrypt|ctutils|cmov|subtle.*|constant_time_eq|signature|rsa|dsa|ecdsa.*|ed25519.*|ed448.*|curve25519.*|x25519.*|elliptic-curve|primeorder|p[0-9]{3}|k256|secp256k1.*|ml-dsa|ml-kem|slh-dsa|pqcrypto.*|aes.*|chacha20.*|poly1305|ghash|jsonwebtoken|jose.*|rand|rand[_-].*|getrandom|fastrand|oorandom|nanorand|ahash|uuid'
-# Prints the crates in the dependency tree that match $others, for the features in $1.
-cryptography() {
-  crates=$(cargo tree --locked -p audit-log --no-default-features --features "$1" \
-    -e normal,build --target all --prefix none -f '{p}')
-  printf '%s\n' "$crates" | sed 's/ .*//' | sort -u | grep -Ex "$others" || true
-}
+. scripts/cryptography.sh
 # Checks every combination of the features in $with.
 sets=fips
 for feature in $(echo $with | tr , ' '); do
   for set in $sets; do sets="$sets $set,$feature"; done
 done
 for set in $sets; do
-  found=$(cryptography "$set")
+  found=$(cryptography "$set" all)
   [ -z "$found" ] ||
     { echo "the build with $set has other cryptography:" "$found" >&2; exit 1; }
 done
 # Tests the search itself: it must find these crates in a build that contains them.
-found=$(cryptography "digests,$with,elasticsearch,otlp,splunk,syslog-tls")
+found=$(cryptography "digests,$with,elasticsearch,otlp,splunk,syslog-tls" all)
 for crate in aws-lc-rs aws-lc-sys digest getrandom hmac rustls sha2 subtle; do
   printf '%s\n' "$found" | grep -qx "$crate" ||
     { echo "the search for other cryptography misses $crate" >&2; exit 1; }
