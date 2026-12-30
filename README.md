@@ -53,7 +53,7 @@ Its own JSON, OPA's decision log event (`decision`), [OCSF](https://schema.ocsf.
 - Verifies TLS certificates and follows no redirect
 - Refuses link-local addresses and the addresses of the metadata services of Alibaba Cloud, AWS, Azure, Google Cloud, and Oracle Cloud as receivers, whatever name leads to them
 - Creates files with mode 600
-- Uses a FIPS 140-3 validated module, the OpenSSL FIPS Provider, for all cryptography in a build with the [`fips` feature](https://github.com/samuelwd/audit-log-rust/blob/main/docs/fips.md). Such a build has no destination with TLS.
+- Can use a FIPS 140-3 validated module for its cryptography. See [FIPS mode](#fips-mode).
 - Contains no `unsafe` code. Some dependencies do.
 
 ### Tests and tools
@@ -71,6 +71,16 @@ Its own JSON, OPA's decision log event (`decision`), [OCSF](https://schema.ocsf.
 | Records a second, JSON with the decision's input, to a file with a hash chain | 29,400 |
 
 Measured on three cores of an Intel Xeon Platinum 8375C on December 25, 2026, with small decisions and one destination. [Performance](https://github.com/samuelwd/audit-log-rust/blob/main/docs/audit-log.md#performance) has the method and the other formats.
+
+## FIPS mode
+
+If you need FIPS 140-3 validated cryptography, build audit-log with the `fips` feature. Hash chains, spools, and hashed values then use the OpenSSL FIPS Provider, a validated module, and audit-log includes no other cryptography. The files are the same as without it, so you can switch at any time.
+
+You install and configure OpenSSL and its FIPS module yourself. Only that module is validated, not audit-log or your program.
+
+Destinations that use TLS aren't available in FIPS mode yet: HTTP, Splunk, Elasticsearch, OTLP, and syslog over TLS. Write to a file or a local syslog socket, and let a collector forward the records.
+
+See [FIPS mode](https://github.com/samuelwd/audit-log-rust/blob/main/docs/fips.md) for the setup and all limits.
 
 ## Limitations
 
