@@ -2,31 +2,33 @@
 # Checks the build with the feature `fips`:
 #   scripts/check-fips.sh [module folder]
 #
-# That it has no cryptography or random numbers but OpenSSL's is checked
-# everywhere. The rest needs an OpenSSL FIPS module and OpenSSL's headers, 3.5 or
-# later, so it runs only when the module's folder is given. `scripts/fips-env.sh`
-# says what is in it.
+# Without a folder, it only checks the lists of features below, and that the
+# dependencies contain no known crate for cryptography or random numbers except OpenSSL.
+# With the folder of an OpenSSL FIPS module, it also builds and tests the crate. That
+# needs the headers of OpenSSL 3.5 or later. `scripts/fips-env.sh` lists the files in
+# the folder.
 set -eu
 cd "$(dirname "$0")/.."
 root=$(dirname "$(cargo locate-project --workspace --message-format plain)")
 
-# Every feature that `fips` can be used with.
+# The features that can be combined with `fips`.
 with=cef,decision,ecs,forward,leef,ocsf,syslog
-# And every one that it can't be used with.
+# The features that can't be combined with `fips`.
 without='digests elasticsearch http otlp splunk syslog-tls'
 known=$(printf '%s\n' default fips $without $(echo $with | tr , ' ') | sort)
 features=$(sed -n '/^\[features\]/,/^\[/s/^\([A-Za-z0-9_-][A-Za-z0-9_-]*\) *=.*/\1/p' Cargo.toml | sort)
 [ "$features" = "$known" ] ||
   { echo "a feature is in neither list of this script:" "$features" >&2; exit 1; }
-# By whole names, and by the beginnings that families of crates share.
+# The crates that a build with `fips` must not contain. Excludes matching crates by
+# exact name or by family prefix.
 others='aws-lc.*|bssl.*|boring.*|openssl-src|ring|rustls.*|native-tls|untrusted|webpki.*|graviola|libsodium.*|sodium.*|mbedtls.*|wolfssl.*|libcrux.*|orion|blake.*|sha[0-9-].*|sha1.*|sha2.*|keccak|tiny-keccak|md-?[0-9].*|md5|ripemd|digest|crypto.*|hmac.*|hkdf|pbkdf2|argon2|scrypt|bcrypt|ctutils|cmov|subtle.*|constant_time_eq|signature|rsa|dsa|ecdsa.*|ed25519.*|ed448.*|curve25519.*|x25519.*|elliptic-curve|primeorder|p[0-9]{3}|k256|secp256k1.*|ml-dsa|ml-kem|slh-dsa|pqcrypto.*|aes.*|chacha20.*|poly1305|ghash|jsonwebtoken|jose.*|rand|rand[_-].*|getrandom|fastrand|oorandom|nanorand|ahash|uuid'
-# Prints the crates of a build that do cryptography or make random numbers.
+# Prints the crates in the dependency tree that match $others, for the features in $1.
 cryptography() {
   crates=$(cargo tree --locked -p audit-log --no-default-features --features "$1" \
     -e normal,build --target all --prefix none -f '{p}')
   printf '%s\n' "$crates" | sed 's/ .*//' | sort -u | grep -Ex "$others" || true
 }
-# Every combination of them.
+# Checks every combination of the features in $with.
 sets=fips
 for feature in $(echo $with | tr , ' '); do
   for set in $sets; do sets="$sets $set,$feature"; done
@@ -36,7 +38,7 @@ for set in $sets; do
   [ -z "$found" ] ||
     { echo "the build with $set has other cryptography:" "$found" >&2; exit 1; }
 done
-# The same search finds each one in a build that has them.
+# Tests the search itself: it must find these crates in a build that contains them.
 found=$(cryptography "digests,$with,elasticsearch,otlp,splunk,syslog-tls")
 for crate in aws-lc-rs aws-lc-sys digest getrandom hmac rustls sha2 subtle; do
   printf '%s\n' "$found" | grep -qx "$crate" ||
@@ -49,11 +51,12 @@ if [ -z "${1:-}" ]; then
   exit 0
 fi
 module=$(cd "$1" && pwd)
-# A build folder of its own, so that the two builds don't undo each other.
+# A separate build folder, so that this build and the normal one don't invalidate
+# each other's files.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}/fips-build"
 build="-p audit-log --no-default-features --locked"
 
-# A build that would bring other cryptography says why it can't be made.
+# Each excluded feature must fail to compile, with an error that names `fips`.
 for feature in $without; do
   if said=$(cargo check $build --features "fips,$feature" --lib 2>&1); then
     echo "\`fips\` builds together with \`$feature\`" >&2

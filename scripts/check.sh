@@ -1,16 +1,19 @@
 #!/bin/sh
-# Clippy without features and with each alone, then the documentation and every test with
-# all of them but `fips`, and the checks of `fips`: scripts/check.sh [module folder]
+# Runs all checks: scripts/check.sh [module folder]
+#
+# Runs Clippy with the default features and with each feature added alone, builds the
+# documentation and runs all tests with every feature except `fips`, and then runs
+# scripts/check-fips.sh.
 set -eu
 module=${1:+$(cd "$1" && pwd)}
 cd "$(dirname "$0")/.."
 all=cef,decision,ecs,elasticsearch,leef,ocsf,otlp,splunk,syslog-tls
-# A library has no Cargo.lock in its repository: without one, the first step makes it.
+# A library's repository has no Cargo.lock, so the first step creates one if it's missing.
 root=$(dirname "$(cargo locate-project --workspace --message-format plain)")
 [ -f "$root/Cargo.lock" ] || cargo generate-lockfile
 cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
-# Without an implementation of the hashes, one error says what is missing.
+# A build with neither `digests` nor `fips` must fail with exactly one error, which names both.
 said=$(cargo check --locked --lib --no-default-features 2>&1) &&
   { echo "it builds without \`digests\` and \`fips\`" >&2; exit 1; }
 [ "$(printf '%s\n' "$said" | grep '^error' | grep -v 'could not compile')" = \
