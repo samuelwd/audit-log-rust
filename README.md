@@ -74,7 +74,7 @@ Measured on three cores of an Intel Xeon Platinum 8375C on December 25, 2026, wi
 
 ## FIPS mode
 
-**audit-log has no FIPS certificate, and using it doesn't make your program compliant.** FIPS 140-3 certificates are for cryptographic modules. audit-log can use one of these for its cryptography:
+In FIPS mode, audit-log does its cryptography in one of these FIPS 140-3 validated modules:
 
 | Module | Feature | FIPS 140-3 validation | Tested systems |
 |---|---|---|---|
