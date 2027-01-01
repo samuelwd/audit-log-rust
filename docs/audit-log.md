@@ -2,7 +2,7 @@
 
 - [Settings](#settings): [log](#log), [service](#service-service), [destinations](#destinations), [every destination](#every-destination), [file](#file-logfile), [remote destinations](#remote-destinations), [HTTP](#http-endpoint), [syslog](#syslog-syslog)
 - [Events](#events): [catalog](#catalog), [decision servers](#decision-servers), [repeated events](#repeated-events), [the crate's own events](#the-crates-own-events)
-- [The record](#the-record)
+- [The record](#the-record): [fixed limits](#fixed-limits)
 - [Privacy](#privacy): [what the application removes](#what-the-application-removes), [secrets](#secrets)
 - [Formats](#formats)
 - [Delivery](#delivery): [records set aside](#records-set-aside), [when a destination is full](#when-a-destination-is-full), [confirmation](#confirmation), [shutdown](#shutdown), [your own transport](#your-own-transport)
@@ -27,23 +27,6 @@
 | `Builder::queue` | 8,192 events, 32 MiB | 1 to 1,048,576 events, 64 KiB to 4 GiB | Events that wait to be made into records |
 | `Builder::longest_record` | 64 KiB | 4 KiB to 1 MiB | A longer record loses its input, then its result, details, targets, and so on. `cut` names what was removed. The type, time, ID, outcome, trace, and the service's name always stay. |
 | `Builder::longest_text` | 1,024 bytes | 1 byte to 64 KiB | Longest text in an input or result |
-
-Other limits, which have no setting:
-
-| What | Limit |
-|---|---|
-| Input or result | 256 members in an object, 256 elements in an array, and 14 levels (16 from the record). A member whose name is longer than 256 bytes is left out. |
-| Record | 10,000 values |
-| Event | 16 targets and 32 details |
-| Decision | 32 policies, revisions, reasons, and obligations each |
-| ID or name | 256 bytes |
-| `Event::reason` | 512 bytes. A reason of a decision has 256. |
-| Declared text (`Field::text`) | At most 4,096 bytes. A list has at most 64 texts. |
-| Event types | 32 details for each type. Names of types and details have at most 64 bytes, and titles 128. |
-| Path in `Privacy` | 512 bytes and 32 segments |
-| `withheld`, `masked`, and `cut` | 32 places each, then `<number> more` |
-
-`cut` names each text and list that was longer.
 
 ### Service (`Service`)
 
@@ -121,6 +104,8 @@ These values are written as they are, without a check for [secrets](#secrets).
 `Splunk` adds `index`, `source` (the service's name), and `source_type` (`_json`). `Elasticsearch` adds `api_key_file` and `data_stream` (`logs-audit_log-default`).
 
 `HTTPS_PROXY` and similar variables are ignored.
+
+Link-local addresses and the addresses of the metadata services of Alibaba Cloud, AWS, Azure, Google Cloud, and Oracle Cloud are refused, whatever name leads to them. This applies to syslog too.
 
 ### Syslog (`Syslog`)
 
@@ -239,6 +224,25 @@ All but `audit_log.type.refuse` have the name of a destination in `destination`.
 Places in `withheld`, `masked`, and `cut` use the index in the event. The index in the record is lower if earlier elements were left out.
 
 Characters that can break or disguise a line (controls, U+2028, U+2029, direction marks, U+FEFF) are written as `\uXXXX`.
+
+### Fixed limits
+
+These limits have no setting:
+
+| What | Limit |
+|---|---|
+| Input or result | 256 members in an object, 256 elements in an array, and 14 levels (16 from the record). A member whose name is longer than 256 bytes is left out. |
+| Record | 10,000 values |
+| Event | 16 targets and 32 details |
+| Decision | 32 policies, revisions, reasons, and obligations each |
+| ID or name | 256 bytes |
+| `Event::reason` | 512 bytes. A reason of a decision has 256. |
+| Declared text (`Field::text`) | At most 4,096 bytes. A list has at most 64 texts. |
+| Event types | 32 details for each type. Names of types and details have at most 64 bytes, and titles 128. |
+| Path in `Privacy` | 512 bytes and 32 segments |
+| `withheld`, `masked`, and `cut` | 32 places each, then `<number> more` |
+
+`cut` names each text and list that was longer.
 
 ## Privacy
 
@@ -614,7 +618,7 @@ let splunk = Splunk::new(endpoint, "/run/secrets/splunk-hec-token").index("audit
 Destination::splunk(splunk).spool(Spool::new("/var/lib/app/splunk"))
 ```
 
-Indexer acknowledgment is used if the token has it on. Splunk Cloud Platform doesn't support it. Splunk doesn't remove duplicates: search with `| dedup id`.
+Indexer acknowledgment is used if the token has it on. Splunk Cloud Platform doesn't support it. Tested against a stand-in made from Splunk's documentation, not against Splunk itself. Splunk doesn't remove duplicates: search with `| dedup id`.
 
 A status 400 with Splunk's code 7, 10, 11, or 14 (a wrong index, channel, or acknowledgment setting) refuses no record. The batch is sent again.
 
@@ -698,18 +702,14 @@ Time that `Logger::record` takes in the caller's thread:
 
 Records a second for one destination, from the first call of `record` until all are sent:
 
-| | Median | Five rounds |
-|---|---|---|
-| JSON to a file | 56,400 | 47,100 to 61,400 |
-| JSON to a file with a hash chain | 62,300 | 49,800 to 65,500 |
-| JSON through a spool | 48,200 | 46,500 to 50,100 |
-| JSON, not stored | 59,400 | 48,600 to 63,100 |
-| OCSF, not stored | 37,600 | 36,200 to 39,800 |
-| JSON with the input, not stored | 34,200 | 25,800 to 35,200 |
-| OPA with the input, not stored | 29,300 | 27,800 to 31,200 |
-| JSON with the input, to a file with a hash chain | 29,400 | 28,500 to 31,300 |
+| | Records a second |
+|---|---|
+| JSON to a file | 56,400 |
+| JSON to a file with a hash chain | 62,300 |
+| JSON through a spool | 48,200 |
+| JSON with the input, to a file with a hash chain | 29,400 |
 
-One thread makes the records of all destinations, so its speed limits the whole log. The rounds of the first two rows overlap: they don't show that a hash chain makes the log faster.
+One thread makes the records of all destinations, so its speed limits the whole log. A hash chain makes no measurable difference.
 
 - **Date and machine:** December 25, 2026, three cores of an Intel Xeon Platinum 8375C at 2.9 GHz, Linux 6.18, Rust 1.100.0, XFS on an Amazon EBS volume, with no other significant work on the machine
 - **Record:** a decision with a subject, action, resource, policy, duration, caller, address, and request ID. Its input has 11 values and is left out unless the row says otherwise.
@@ -723,8 +723,12 @@ To repeat it, run `cargo bench --features decision,ocsf,forward --bench cost`.
 
 ## What's tested
 
-- 508 tests and the 16 examples in the API comments run on each change. 236 of the tests come from other projects, in `tests/ported`. [NOTICE](../NOTICE) has their sources and licenses.
 - Formats: OCSF against the JSON schema of version 1.10.0, ECS against its field list, OPA against events recorded from OPA 1.22.2, OTLP against the example of `opentelemetry-proto`, and syslog messages against a strict reader that passes the cases of `go-syslog`
 - Real receivers (`tests/live/run.sh`): Elasticsearch 9.6.0, the OpenTelemetry Collector 0.167.0, rsyslog 8.2504.0, and syslog-ng 4.8.1, each of which stores every record, and [`ocsf-server`](https://github.com/ocsf/ocsf-server), which reports no error or warning for the OCSF events. rsyslog and syslog-ng run with their default limit for the length of a message.
-- Splunk: a stand-in made from Splunk's documentation, not Splunk itself
 - Fuzzing: `cargo +nightly fuzz run record`
+
+To run the tests with real receivers, you need Docker, curl, and openssl:
+
+```sh
+bash tests/live/run.sh cargo test --features cef,decision,ecs,elasticsearch,leef,ocsf,otlp,splunk,syslog-tls --test live -- --ignored
+```

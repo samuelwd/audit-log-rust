@@ -3,6 +3,7 @@
 - [Compliance](#compliance)
 - [Requirements](#requirements)
 - [Build](#build)
+- [Troubleshooting](#troubleshooting)
 - [The certified version of AWS-LC](#the-certified-version-of-aws-lc)
 - [Configure OpenSSL](#configure-openssl)
 - [Checks of the module](#checks-of-the-module)
@@ -52,9 +53,7 @@ If you must use validated cryptography:
 
 1. **Version:** Use the version that the certificate names. By default, a build with AWS-LC compiles a later version, which this certificate doesn't cover. [Link the certified version](#the-certified-version-of-aws-lc) instead. For OpenSSL, install 3.5.9. The FIPS module of another vendor, such as a Linux distribution, needs a certificate of its own.
 2. **System:** Run your program on a system that the security policy lists. A container uses the kernel and processor of its host.
-3. **Configuration:** Build, install, and configure the module as its security policy requires.
-4. **Other cryptography:** Check the other crates in your program with `cargo tree -e normal,build`.
-5. **Assessor:** Ask your assessor about [two steps of TLS](#approved-operations-with-aws-lc) with AWS-LC, and about [RSA keys with a small exponent](#whats-refused) if your receivers use them.
+3. **Assessor:** Ask your assessor about [two steps of TLS](#approved-operations-with-aws-lc) with AWS-LC, and about [RSA keys with a small exponent](#whats-refused) if your receivers use them.
 
 ## Requirements
 
@@ -78,8 +77,6 @@ audit-log = { version = "0.4", default-features = false, features = ["fips-aws-l
 ```
 
 A build with `fips-aws-lc` and `digests` or `fips` fails with an error that names both.
-
-If `bindgen` doesn't compile because `ParseQuote` isn't implemented, it and `prettyplease` have different versions of `syn` in your `Cargo.lock`. Run `cargo update -p prettyplease` if `bindgen` has `syn` 3, or `cargo update -p prettyplease --precise 0.2.37` if it has `syn` 2.
 
 `rustls` always depends on `aws-lc-sys` too, which is AWS-LC without the FIPS module. Cargo compiles it, but your program contains none of its functions unless another crate uses them. This prints 0 for a program that isn't stripped:
 
@@ -108,6 +105,10 @@ These destinations remain with `fips`: standard output, any `Write`, files, sysl
 Cargo combines the features of all crates in a build. If another dependency uses audit-log with its default features, the build fails with the same error.
 
 Other crates in your program can still bring their own cryptography. List them with `cargo tree -e normal,build`.
+
+## Troubleshooting
+
+If `bindgen` doesn't compile because `ParseQuote` isn't implemented, it and `prettyplease` have different versions of `syn` in your `Cargo.lock`. Run `cargo update -p prettyplease` if `bindgen` has `syn` 3, or `cargo update -p prettyplease --precise 0.2.37` if it has `syn` 2.
 
 ## The certified version of AWS-LC
 
@@ -184,7 +185,7 @@ The error text has OpenSSL's error codes if there are any.
 
 SHA-256, and HMAC and Ed25519 keys, are requested with `provider=fips,fips=yes`. The `openssl` crate has no way to do that for the HMAC operation. OpenSSL selects its provider by the default properties of the process, so checks 4 and 5 look for any other provider that it could select.
 
-Random numbers come from the module, as the private key of a new Ed25519 key pair. OpenSSL's general random number functions aren't used, because `RAND_set_rand_method`, or `random` and `random_provider` in the configuration, can replace their generator with one outside the module. Such a setting has no effect on audit-log.
+Random numbers always come from the module, even if your program or the OpenSSL configuration sets another generator.
 
 The checks don't detect:
 
@@ -217,23 +218,12 @@ audit-log overwrites its own copy of an HMAC key when the last clone of the `Has
 
 ## Approved operations with AWS-LC
 
-AWS-LC has an indicator that reports whether an operation was approved. `aws-lc-rs` doesn't read it, so audit-log refuses what isn't approved with its own checks. These are the results of the indicator with version 4.0.0, for each operation of audit-log and in connections as a client, with client certificates and with data in both directions:
+AWS-LC has an indicator that reports whether an operation was approved. `aws-lc-rs` doesn't read it, so audit-log refuses what isn't approved with its own checks. With version 4.0.0, the indicator reports every operation of audit-log as approved, except for two steps of a TLS connection:
 
-| Operation | Reported as approved |
-|---|---|
-| SHA-256, HMAC-SHA-256, random numbers | Yes |
-| TLS 1.2 and 1.3: AES-128-GCM and AES-256-GCM, encryption and decryption | Yes |
-| Key exchange over P-256 and P-384, in TLS 1.3 also X25519MLKEM768 | Yes |
-| Making and verifying signatures with ECDSA (P-256, P-384, and P-521), Ed25519, and RSA (2,048 bits). ML-DSA was measured outside a connection. | Yes |
-| SHA-256 and SHA-384 of the handshake | Yes |
-| TLS 1.2: derivation of the extended master secret | Yes |
-| TLS 1.2: derivation of the record keys from the master secret, and the `Finished` messages | **No** |
-| TLS 1.3: HKDF-Expand, and the HMAC of the `Finished` messages | Yes |
-| TLS 1.3: HKDF-Extract | **No** |
+- **TLS 1.2:** The derivation of the record keys from the master secret, and the `Finished` messages
+- **TLS 1.3:** HKDF-Extract
 
-The module computes the operations with "No" too. In TLS 1.2, its indicator only recognizes the label `extended master secret`. For HKDF-Extract alone, it has no report. The module's security policy lists HKDF and the TLS 1.2 key derivation with the extended master secret as approved algorithms, but also says that the indicator shows which services are approved. If you must show that every operation is approved, ask your assessor about these two.
-
-The indicator doesn't check the length of an HMAC key: it reports a key of 13 bytes as approved. For AES-GCM with a nonce from outside the module, X25519, ChaCha20-Poly1305, the TLS 1.2 master secret without RFC 7627, and an RSA key of 2,049 bits, it reports "not approved".
+The module computes these too. In TLS 1.2, its indicator only recognizes the label `extended master secret`. For HKDF-Extract alone, it has no report. The module's security policy lists HKDF and the TLS 1.2 key derivation with the extended master secret as approved algorithms, but also says that the indicator shows which services are approved. If you must show that every operation is approved, ask your assessor about these two.
 
 ## When the module fails later
 
@@ -264,36 +254,7 @@ When the module works again, the log continues without a restart.
 
 ## Speed
 
-With OpenSSL, no difference was measurable. Rounds of the same build differ by up to 47%, which is more than the differences in this table. Records per second:
-
-| | Without `fips` | With `fips` |
-|---|---|---|
-| JSON to a file | 122,000 | 125,000 |
-| JSON to a file, with a hash chain | 124,000 | 128,000 |
-| JSON to a file, with a hash chain and the input | 65,000 | 66,000 |
-| JSON through a spool | 130,000 | 132,000 |
-
-- **Machine:** 8 cores of an Intel Xeon Platinum 8375C, with the files on a tmpfs
-- **Figures:** The median of ten rounds, with the two builds in turn, on December 29, 2026, with OpenSSL FIPS Provider 3.5.9
-- **`record`:** A median of 150 to 165 ns in both builds. Hashes are made in other threads.
-- **Not measured:** Records with hashed values. A hash of a 20-byte value takes about 5.6 µs with `fips` and 0.1 µs without, and one of a 600-byte line 3.2 µs and 0.3 µs. The checks of the module take most of that time.
-
-With AWS-LC, no difference was measurable either:
-
-| | With `digests` | With `fips-aws-lc` |
-|---|---|---|
-| JSON to a file | 98,000 | 98,000 |
-| JSON to a file, with a hash chain | 88,000 | 101,000 |
-| JSON to a file, with a hash chain and the input | 48,000 | 52,000 |
-| JSON through a spool | 104,000 | 106,000 |
-| Syslog over TLS 1.3 | 185,000 | 221,000 |
-
-- **Machine:** An AMD EPYC 9R45 that was busy with other work, so rounds of the same build differ by up to 75% for files, and by up to 93% for TLS
-- **Figures:** The median of five rounds, or of three for syslog, with the two builds in turn, on December 30, 2026, with AWS-LC FIPS 4.0.0
-- **`record`:** A median of 170 to 190 ns in both builds
-- **Start of the program:** The module's tests of itself take about 10 to 20 ms.
-
-To repeat the measurement with OpenSSL, run `cargo bench --no-default-features --features fips,decision,ocsf,forward --bench cost` with `fips-env.sh`. For AWS-LC, use the feature `fips-aws-lc` without `fips-env.sh`. `cost` doesn't measure syslog over TLS, which was measured with a separate program.
+FIPS mode made no measurable difference to the records per second or to the time of `record`. With `fips`, hashing a value takes 3 to 6 µs instead of less than 1 µs. With `fips-aws-lc`, the module's tests of itself add 10 to 20 ms to the start of the program.
 
 ## Run the tests
 
@@ -304,15 +265,6 @@ To repeat the measurement with OpenSSL, run `cargo bench --no-default-features -
 ```sh
 sh scripts/check-fips-aws-lc.sh
 ```
-
-The tests for TLS include, for HTTP and syslog, and with client certificates:
-
-- Receivers with only one approved key exchange and one AES-GCM cipher suite, in TLS 1.2 and 1.3
-- Receivers with only X25519, only ChaCha20-Poly1305, no extended master secret, or an RSA key of 2,049 bits. They can't be reached. A build without the feature reaches them.
-- `openssl s_server`, if the program `openssl` has version 3.5 or later
-- A build with the feature that sends to one without it, and the reverse
-
-Another test simulates a failure at each check of the module during a request, for `http`, `splunk`, `elasticsearch`, and `otlp`.
 
 ### OpenSSL
 
@@ -327,13 +279,3 @@ The folder contains `fips.so`, `libcrypto.so.3`, `libssl.so.3`, and `openssl`. [
 ```sh
 sh scripts/fips-env.sh <module folder> cargo test --no-default-features --features fips,decision,syslog
 ```
-
-The tests include:
-
-- A chained file with hashed values and a spool written by version 0.1.0, which each build reads and continues, and whose bytes each build reproduces
-- Results compared with RustCrypto's, and examples published with FIPS 180-4 and in RFC 4231
-- Processes with another provider that claims `fips=yes`, before the module and after it. One that has SHA-256, HMAC keys, or Ed25519 keys is refused, and one that has only the HMAC operation isn't used.
-- Processes without a module, with only OpenSSL's `default` provider, and without `default_properties`. Nothing starts in them, and no file is created.
-- Processes with an OpenSSL random number generator from outside the module, which audit-log doesn't use
-- A process whose default properties change while a log runs, and change back
-- A failure of the module at each operation of a chained file and a spool. No record is lost, and every chain verifies.

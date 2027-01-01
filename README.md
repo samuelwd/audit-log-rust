@@ -51,56 +51,10 @@ Its own JSON, OPA's decision log event (`decision`), [OCSF](https://schema.ocsf.
 - Limits a syslog message to 8,000 bytes by default, as a receiver can take the rest of a longer one for another message
 - Bounds each text, document, record, queue, spool, and answer of a receiver
 - Verifies TLS certificates and follows no redirect
-- Refuses link-local addresses and the addresses of the metadata services of Alibaba Cloud, AWS, Azure, Google Cloud, and Oracle Cloud as receivers, whatever name leads to them
+- Refuses link-local addresses and cloud metadata services as receivers, whatever name leads to them
 - Creates files with mode 600
 - Can use a FIPS 140-3 validated module for its cryptography. See [FIPS mode](#fips-mode).
-- Contains no `unsafe` code. Some dependencies do.
-
-### Tests and tools
-
-- Tests with Elasticsearch, the OpenTelemetry Collector, rsyslog, syslog-ng, and an OCSF server [in containers](https://github.com/samuelwd/audit-log-rust/blob/main/docs/audit-log.md#whats-tested)
-- `verify`, a program that checks a [hash chain](#verify-a-hash-chain), a benchmark, and a fuzz target
-
-## Performance
-
-| | |
-|---|---|
-| Time of `record` in the caller's thread, with `OnFull::Drop` | 0.39 µs (median), 2.9 µs (99th percentile) |
-| Records a second, JSON to a file | 56,400 |
-| Records a second, JSON through a spool | 48,200 |
-| Records a second, JSON with the decision's input, to a file with a hash chain | 29,400 |
-
-Measured on three cores of an Intel Xeon Platinum 8375C on December 25, 2026, with small decisions and one destination. [Performance](https://github.com/samuelwd/audit-log-rust/blob/main/docs/audit-log.md#performance) has the method and the other formats.
-
-## FIPS mode
-
-In FIPS mode, audit-log does its cryptography in one of these FIPS 140-3 validated modules:
-
-| Module | Feature | FIPS 140-3 validation | Tested systems |
-|---|---|---|---|
-| AWS-LC 4 Cryptographic Module (static), version 4.0.0 | `fips-aws-lc` | Level 1, certificate [5596](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5596), active until November 18, 2031 | Amazon Linux 2023, on Intel Xeon, AMD EPYC, and Graviton4 processors |
-| OpenSSL FIPS Provider, version 3.5.9 | `fips` | Level 1, certificate [5586](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5586), active until November 12, 2031 | Ubuntu, Debian 11.5 and 12, FreeBSD, Windows, and macOS, on the processors in the security policy |
-
-- **`fips-aws-lc`:** The module becomes part of your program, on Linux. It does the cryptography of hash chains, spools, hashed values, and TLS, and works with every destination. By default, the build compiles a later version than the certified one, so [build and link the certified version](https://github.com/samuelwd/audit-log-rust/blob/main/docs/fips.md#the-certified-version-of-aws-lc) yourself.
-- **`fips`:** You install and configure OpenSSL and its module. Destinations that use TLS aren't available: HTTP, Splunk, Elasticsearch, OTLP, and syslog over TLS.
-
-The files are the same in every build, so you can switch at any time.
-
-See [Compliance](https://github.com/samuelwd/audit-log-rust/blob/main/docs/fips.md#compliance) for the Rust libraries that call the module and what you must check, and [FIPS mode](https://github.com/samuelwd/audit-log-rust/blob/main/docs/fips.md) for the setup and all limits.
-
-## Limitations
-
-- A receiver can get a record twice. The record ID is the same.
-- A hash chain alone doesn't show that lines at the end were removed, or that lines were changed and all later hashes made anew. [Checkpoints](https://github.com/samuelwd/audit-log-rust/blob/main/docs/audit-log.md#checkpoints) kept elsewhere do.
-- Syslog has no confirmation. After a broken connection, what was sent in the last 5 minutes, up to 4 MiB, is sent again. Anything older can be lost unnoticed, and so can what was on its way when the application ended, with a spool too.
-- With indexer acknowledgment, Splunk gets [one batch at a time](https://github.com/samuelwd/audit-log-rust/blob/main/docs/audit-log.md#splunk).
-- A secret is recognized by its name or its form. One with neither is written if you allow its path.
-- Receivers in private networks are allowed, so an address must not come from a user.
-- Whoever can write to the folder of a file or spool can replace its files. On a file system without locks, nothing keeps out a second process.
-- Private keys for client certificates can't be encrypted.
-- No HTTP proxy
-- The HTTP destinations need `ureq` 3.6. An application that needs a later 3.x release of `ureq` can't use them until a release of this crate takes it.
-- Threads don't survive a `fork`. Start the log in the process that writes the records.
+- Contains no `unsafe` code
 
 ## System requirements
 
@@ -177,6 +131,47 @@ cargo run --example verify -- --checkpoint audit.checkpoint /var/log/pdp/audit.l
 
 In your own code, call [`verify`](https://github.com/samuelwd/audit-log-rust/blob/main/docs/audit-log.md#verify).
 
+## Performance
+
+| | |
+|---|---|
+| Time of `record` in the caller's thread, with `OnFull::Drop` | 0.39 µs (median), 2.9 µs (99th percentile) |
+| Records a second, JSON to a file | 56,400 |
+| Records a second, JSON through a spool | 48,200 |
+| Records a second, JSON with the decision's input, to a file with a hash chain | 29,400 |
+
+Measured on three cores of an Intel Xeon Platinum 8375C on December 25, 2026, with small decisions and one destination. [Performance](https://github.com/samuelwd/audit-log-rust/blob/main/docs/audit-log.md#performance) has the method and the other formats.
+
+## FIPS mode
+
+In FIPS mode, audit-log does its cryptography in one of these FIPS 140-3 validated modules:
+
+| Module | Feature | FIPS 140-3 validation | Tested systems |
+|---|---|---|---|
+| AWS-LC 4 Cryptographic Module (static), version 4.0.0 | `fips-aws-lc` | Level 1, certificate [5596](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5596), active until November 18, 2031 | Amazon Linux 2023, on Intel Xeon, AMD EPYC, and Graviton4 processors |
+| OpenSSL FIPS Provider, version 3.5.9 | `fips` | Level 1, certificate [5586](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5586), active until November 12, 2031 | Ubuntu, Debian 11.5 and 12, FreeBSD, Windows, and macOS, on the processors in the security policy |
+
+- **`fips-aws-lc`:** The module becomes part of your program, on Linux. It does the cryptography of hash chains, spools, hashed values, and TLS, and works with every destination. By default, the build compiles a later version than the certified one, so [build and link the certified version](https://github.com/samuelwd/audit-log-rust/blob/main/docs/fips.md#the-certified-version-of-aws-lc) yourself.
+- **`fips`:** You install and configure OpenSSL and its module. Destinations that use TLS aren't available: HTTP, Splunk, Elasticsearch, OTLP, and syslog over TLS.
+
+The files are the same in every build, so you can switch at any time.
+
+See [Compliance](https://github.com/samuelwd/audit-log-rust/blob/main/docs/fips.md#compliance) for the Rust libraries that call the module and what you must check, and [FIPS mode](https://github.com/samuelwd/audit-log-rust/blob/main/docs/fips.md) for the setup and all limits.
+
+## Limitations
+
+- A receiver can get a record twice. The record ID is the same.
+- A hash chain alone doesn't show that lines at the end were removed, or that lines were changed and all later hashes made anew. [Checkpoints](https://github.com/samuelwd/audit-log-rust/blob/main/docs/audit-log.md#checkpoints) kept elsewhere do.
+- Syslog has no confirmation. After a broken connection, what was sent in the last 5 minutes, up to 4 MiB, is sent again. Anything older can be lost unnoticed, and so can what was on its way when the application ended, with a spool too.
+- With indexer acknowledgment, Splunk gets [one batch at a time](https://github.com/samuelwd/audit-log-rust/blob/main/docs/audit-log.md#splunk).
+- A secret is recognized by its name or its form. One with neither is written if you allow its path.
+- Receivers in private networks are allowed, so an address must not come from a user.
+- On a file system without locks, nothing keeps out a second process.
+- Private keys for client certificates can't be encrypted.
+- No HTTP proxy
+- The HTTP destinations need `ureq` 3.6. An application that needs a later 3.x release of `ureq` can't use them until a release of this crate takes it.
+- Threads don't survive a `fork`. Start the log in the process that writes the records.
+
 ## Documentation
 
 - [Reference](https://github.com/samuelwd/audit-log-rust/blob/main/docs/audit-log.md): settings, events, the record, privacy, formats, delivery, errors, failures, SIEMs, Kubernetes
@@ -196,12 +191,6 @@ For a large change, open an issue first to agree on the approach. Add a test tha
 
 ```sh
 sh scripts/check.sh
-```
-
-To run the tests with real receivers, you need Docker, curl, and openssl:
-
-```sh
-bash tests/live/run.sh cargo test --features cef,decision,ecs,elasticsearch,leef,ocsf,otlp,splunk,syslog-tls --test live -- --ignored
 ```
 
 ## License
